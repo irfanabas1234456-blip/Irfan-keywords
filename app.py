@@ -38,7 +38,7 @@ td:nth-child(n+2),th:nth-child(n+2){text-align:center}
 #st{margin-top:14px;color:#555;text-align:center}
 .scroll{overflow-x:auto}
 </style></head><body><div class="wrap">
-<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v3)</small></p>
+<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v4)</small></p>
 <div class="row"><input id="u" placeholder="https://example.com">
 <button id="b" onclick="go()">Keywords Nikalo</button></div>
 <div id="st"></div>
@@ -188,6 +188,13 @@ def is_brand(phrase, label):
     return len(ws) >= 2 and all(w in label for w in ws)
 
 
+MOD = set("best top cheap new free online near me cheapest good great easy simple ideas idea".split())
+
+
+def content_words(phrase):
+    return {w for w in phrase.split() if w not in STOP and w not in MOD}
+
+
 @app.route("/api")
 def api():
     try:
@@ -198,34 +205,44 @@ def api():
         label = brand_label(url)
 
         ranked = sorted(scores.items(), key=lambda kv: kv[1] + 0.5 * len(kv[0].split()), reverse=True)
-        cands = [k for k, _ in ranked if not is_brand(k, label)][:30]
+        cands = [k for k, _ in ranked
+                 if not is_brand(k, label)
+                 and not (set(k.split()) & {"and", "or", "but"})][:60]
 
         with ThreadPoolExecutor(max_workers=10) as ex:
             sugg = list(ex.map(suggest_list, cands))
 
-        page, related, seen = [], [], set()
+        # keep only phrases Google really completes (at least 2 longer real searches)
+        valid = []
         for k, lst in zip(cands, sugg):
-            ext = [x for x in lst if x.startswith(k) and x != k]
-            if not ext and k not in lst:
-                continue                      # Google does not complete it -> not a real search
-            if k not in seen:
-                seen.add(k)
-                page.append([k, "Page keyword", min(10, max(1, len(lst)))])
-            for rank, x in enumerate(ext[:3]):
-                if x in seen or is_brand(x, label):
-                    continue
-                seen.add(x)
-                related.append([x, "Google related", max(1, 10 - rank)])
+            ext = [x for x in lst if x.startswith(k) and x != k and not is_brand(x, label)]
+            if len(ext) >= 2:
+                valid.append((k, ext, len(lst)))
 
-        # drop a phrase that is only a part of a longer verified phrase with the same/better score
-        names = [p[0] for p in page]
-        page = [p for p in page
-                if not any(p[0] != q and p[0] in q and scores[q] >= scores[p[0]] for q in names)]
+        # one entry per topic: skip a phrase that shares a main word with one already kept
+        kept, used = [], set()
+        for k, ext, n in valid:
+            cw = content_words(k)
+            if not cw or (cw & used):
+                continue
+            used |= cw
+            kept.append((k, ext, n))
+            if len(kept) >= 18:
+                break
 
-        if not page and not related:
+        if not kept:
             return jsonify(error="Is site se koi asli keyword nahi mila. Site par text kam ho sakta hai.")
-        related.sort(key=lambda x: x[2], reverse=True)
-        return jsonify(rows=page[:20] + related[:20])
+
+        rows = [[k, "Page keyword", min(10, max(1, n))] for k, _, n in kept]
+        seen = {k for k, _, _ in kept}
+        for depth in range(3):                       # 1 related per topic first, then more if room
+            for k, ext, _ in kept:
+                if len(rows) >= 35:
+                    break
+                if depth < len(ext) and ext[depth] not in seen:
+                    seen.add(ext[depth])
+                    rows.append([ext[depth], "Google related", max(1, 10 - depth * 2)])
+        return jsonify(rows=rows[:35])
     except Exception as e:
         return jsonify(error=str(e)[:150])
 

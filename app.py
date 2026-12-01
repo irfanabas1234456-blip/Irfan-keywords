@@ -38,7 +38,7 @@ td:nth-child(n+2),th:nth-child(n+2){text-align:center}
 #st{margin-top:14px;color:#555;text-align:center}
 .scroll{overflow-x:auto}
 </style></head><body><div class="wrap">
-<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein</p>
+<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v3)</small></p>
 <div class="row"><input id="u" placeholder="https://example.com">
 <button id="b" onclick="go()">Keywords Nikalo</button></div>
 <div id="st"></div>

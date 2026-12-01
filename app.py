@@ -77,27 +77,53 @@ def safe_url(url):
     return url
 
 
-def words(text):
-    return [w for w in re.findall(r"[a-zA-Z]{3,}", text.lower()) if w not in STOP]
+GENERIC = set("""blog home about contact menu comments comment posted read more click subscribe privacy policy terms
+copyright rights reserved share facebook instagram pinterest twitter youtube email search login logout cart
+newsletter follow skip content navigation sidebar footer header previous next page pages post posts category
+categories tag tags author admin reply leave website cookies accept sign join free
+january february march april may june july august september october november december
+monday tuesday wednesday thursday friday saturday sunday""".split())
 
 
-def phrases(tokens, n):
-    return [" ".join(tokens[i:i + n]) for i in range(len(tokens) - n + 1)]
+def tokens(text):
+    return re.findall(r"[a-z]{2,}|\d+", text.lower())
+
+
+def good_ngram(g):
+    if g[0] in STOP or g[-1] in STOP:
+        return False
+    if any(t in GENERIC or t.isdigit() for t in g):
+        return False
+    if len(set(g)) < len(g):          # repeated word, e.g. "crafts fun crafts"
+        return False
+    return True
 
 
 def extract(soup):
+    for t in soup(["script", "style", "noscript", "nav", "footer", "aside", "form", "svg"]):
+        t.decompose()
     scores = Counter()
-    for tag, wt in [("title", 5), ("h1", 4), ("h2", 3), ("h3", 2), ("p", 1), ("li", 1)]:
+    sources = []
+    if soup.title:
+        sources.append((soup.title.get_text(" "), 5))
+    for m in soup.find_all("meta"):
+        if (m.get("name") in ("description", "keywords") or m.get("property") in ("og:title", "og:description")) and m.get("content"):
+            sources.append((m["content"].replace(",", " . "), 4))
+    for tag, wt in [("h1", 4), ("h2", 3), ("h3", 3), ("h4", 2), ("p", 1), ("li", 1)]:
         for el in soup.find_all(tag):
-            toks = words(el.get_text(" "))
-            for n in (1, 2, 3):
-                for p in phrases(toks, n):
-                    scores[p] += wt * n
-    meta = soup.find("meta", attrs={"name": "keywords"})
-    if meta and meta.get("content"):
-        for k in meta["content"].split(","):
-            scores[k.strip().lower()] += 10
-    return scores
+            sources.append((el.get_text(" "), wt))
+    for img in soup.find_all("img"):
+        if img.get("alt"):
+            sources.append((img["alt"], 2))
+    for text, wt in sources:
+        for chunk in re.split(r"[.,!?|:;&/()\n\u2013\u2014]+", text):
+            toks = tokens(chunk)
+            for n in (2, 3, 4, 5, 6):
+                for i in range(len(toks) - n + 1):
+                    g = toks[i:i + n]
+                    if good_ngram(g):
+                        scores[" ".join(g)] += wt
+    return Counter({k: v for k, v in scores.items() if v >= 3})
 
 
 def suggest_list(keyword):
@@ -146,24 +172,20 @@ def home():
     return render_template_string(PAGE, n=APP_NAME)
 
 
-def brand_tokens(url):
+def brand_label(url):
     host = (urlparse(url).hostname or "").lower()
     if host.startswith("www."):
         host = host[4:]
-    label = host.split(".")[0]
-    toks = {label, label.replace("-", "")} | set(label.split("-"))
-    return {t for t in toks if len(t) >= 3}
+    return host.split(".")[0].replace("-", "")
 
 
-def is_junk(phrase, brands):
+def is_brand(phrase, label):
+    """True if the phrase is just the site's own name (e.g. 'look mom')."""
     flat = phrase.replace(" ", "")
-    for b in brands:
-        if b in flat:
-            return True
-    for w in phrase.split():
-        if len(w) > 14:          # glued names like "thehometrotters"
-            return True
-    return False
+    if flat in label or (len(label) >= 5 and label in flat):
+        return True
+    ws = [w for w in phrase.split() if w not in STOP]
+    return len(ws) >= 2 and all(w in label for w in ws)
 
 
 @app.route("/api")
@@ -173,33 +195,36 @@ def api():
         r = requests.get(url, timeout=12, headers={"User-Agent": "Mozilla/5.0"})
         r.raise_for_status()
         scores = extract(BeautifulSoup(r.text, "html.parser"))
-        brands = brand_tokens(url)
+        label = brand_label(url)
 
-        cands = [k for k, _ in scores.most_common(120)
-                 if len(k) > 3 and not is_junk(k, brands)][:30]
+        ranked = sorted(scores.items(), key=lambda kv: kv[1] + 0.5 * len(kv[0].split()), reverse=True)
+        cands = [k for k, _ in ranked if not is_brand(k, label)][:30]
 
         with ThreadPoolExecutor(max_workers=10) as ex:
             sugg = list(ex.map(suggest_list, cands))
 
-        rows, seen = [], set()
+        page, related, seen = [], [], set()
         for k, lst in zip(cands, sugg):
-            # keep only if people really search it (Google completes this phrase)
-            if not any(x.startswith(k) for x in lst):
-                continue
+            ext = [x for x in lst if x.startswith(k) and x != k]
+            if not ext and k not in lst:
+                continue                      # Google does not complete it -> not a real search
             if k not in seen:
                 seen.add(k)
-                rows.append([k, "Page keyword", min(10, max(1, len(lst)))])
-            for rank, x in enumerate(lst):
-                if x in seen or is_junk(x, brands):
+                page.append([k, "Page keyword", min(10, max(1, len(lst)))])
+            for rank, x in enumerate(ext[:3]):
+                if x in seen or is_brand(x, label):
                     continue
                 seen.add(x)
-                rows.append([x, "Google related", max(1, 10 - rank)])
+                related.append([x, "Google related", max(1, 10 - rank)])
 
-        if not rows:
+        # drop a phrase that is only a part of a longer verified phrase with the same/better score
+        names = [p[0] for p in page]
+        page = [p for p in page
+                if not any(p[0] != q and p[0] in q and scores[q] >= scores[p[0]] for q in names)]
+
+        if not page and not related:
             return jsonify(error="Is site se koi asli keyword nahi mila. Site par text kam ho sakta hai.")
-        page = [x for x in rows if x[1] == "Page keyword"]
-        related = sorted([x for x in rows if x[1] != "Page keyword"],
-                         key=lambda x: x[2], reverse=True)
+        related.sort(key=lambda x: x[2], reverse=True)
         return jsonify(rows=page[:20] + related[:20])
     except Exception as e:
         return jsonify(error=str(e)[:150])

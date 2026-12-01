@@ -38,12 +38,12 @@ td:nth-child(n+2),th:nth-child(n+2){text-align:center}
 #st{margin-top:14px;color:#555;text-align:center}
 .scroll{overflow-x:auto}
 </style></head><body><div class="wrap">
-<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v7)</small></p>
+<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v9)</small></p>
 <div class="row"><input id="u" placeholder="https://example.com">
 <button id="b" onclick="go()">Keywords Nikalo</button></div>
 <div id="st"></div>
 <div class="scroll"><table id="t" style="display:none"><thead><tr>
-<th>Keyword (article ka)</th><th>Article</th><th>Google Check</th></tr></thead><tbody></tbody></table></div>
+<th>Main Keyword</th><th>Article</th><th>Google Check</th></tr></thead><tbody></tbody></table></div>
 </div><script>
 document.getElementById('u').addEventListener('keydown',e=>{if(e.key==='Enter')go()});
 async function go(){
@@ -221,6 +221,84 @@ def find_articles(soup, host):
     return out
 
 
+LEAD = re.compile(r"^(how to|how|why does|why do|why|what is|what are|what|when to|when|where|is|are|does|do|can|should|"
+                  r"a practical guide to|a complete guide to|the complete guide to|the ultimate guide to|a guide to|"
+                  r"guide to|understanding|learn about|tips for|ways to)\s+")
+FILLER = {"your", "you", "this", "that", "way", "ways", "things", "thing", "everyday", "without", "worth",
+          "here", "heres", "need", "know", "should", "really"}
+
+
+VERBY = set("""make makes made threaten threatens affects affect handles handle feel feels runs run running looking like
+takes take taking keep keeps choose prepare back around over up out off vs versus smoothly really""".split())
+
+
+TITLE_BAD = {"blog", "comments", "comment", "posted", "subscribe", "privacy", "policy", "terms", "copyright", "rights",
+             "reserved", "newsletter", "login", "logout", "cart", "admin", "reply", "leave", "cookies", "accept"}
+
+
+def title_ok(g):
+    if g[0] in STOP or g[-1] in STOP or len(set(g)) < len(g):
+        return False
+    return not any(t in TITLE_BAD or t.isdigit() for t in g)
+
+
+def before_colon(title):
+    """Titles written as 'Main Keyword: rest of title' -> the main keyword exactly as written."""
+    if ":" not in title and "\uff1a" not in title:
+        return None
+    head = re.split(r"[:\uff1a]", title, maxsplit=1)[0]
+    head = re.sub(r"\s+", " ", head.replace("\u2019", "'")).strip().lower()
+    return head if len(head) >= 3 else None
+
+
+def candidates_for(title):
+    """Possible main keywords (2-4 words) hidden inside an article title."""
+    clause = re.split(r"[:?!,;|\u2013\u2014]|\s-\s", title.strip())[0]
+    t = clause.lower().replace("\u2019", "'")
+    for _ in range(2):
+        t = LEAD.sub("", t, count=1)
+    toks = re.findall(r"[a-z0-9]+(?:'[a-z]+)?", t)
+    scored = []
+    if 2 <= len(toks) <= 5 and toks[0] not in STOP and toks[-1] not in STOP and not (set(toks) & (FILLER | VERBY)):
+        scored.append((100, " ".join(toks)))            # short clean title: the title itself is the keyword
+    for n in (2, 3, 4):
+        for i in range(len(toks) - n + 1):
+            g = toks[i:i + n]
+            if not title_ok(g) or (set(g) & FILLER) or g[0] in VERBY or g[-1] in VERBY:
+                continue
+            sc = (3 if n == 3 else 2) + (1 if not (set(g) & STOP) else 0) - 0.1 * i
+            if i + n >= len(toks) or toks[i + n] in STOP:      # ends where a phrase naturally ends
+                sc += 1
+            if i == 0 or toks[i - 1] in STOP or toks[i - 1] in VERBY:   # starts where a phrase naturally starts
+                sc += 1
+            if set(g) & VERBY:
+                sc -= 1
+            scored.append((sc, " ".join(g)))
+    scored.sort(key=lambda x: -x[0])
+    out = []
+    for _, c in scored:
+        if c not in out:
+            out.append(c)
+    return out[:8] or [t or title.lower()]
+
+
+def pick_keyword(cands, lists):
+    best, best_key = None, None
+    for i, (c, l) in enumerate(zip(cands, lists)):
+        level = 2 if c in l else (1 if any(x.startswith(c) for x in l) else 0)
+        key = (level, -i)
+        if best_key is None or key > best_key:
+            best, best_key = (c, level, l), key
+    c, level, l = best
+    if level == 2:
+        check = "Haan (Google suggest #%d)" % (l.index(c) + 1)
+    elif level == 1:
+        check = "Haan (related searches hain)"
+    else:
+        check = "Suggest mein nahi"
+    return c, level, check
+
+
 def google_check(kw):
     lst = suggest_list(kw)
     if kw in lst:
@@ -256,22 +334,31 @@ def api():
 
         items, seen = [], set()
         for title, href in arts:
-            kw = keyword_from_title(title)
-            if kw and kw not in seen:
-                seen.add(kw)
-                items.append((kw, href))
+            if href not in seen:
+                seen.add(href)
+                items.append((title, href))
 
-        # 2) not a blog? fall back to the most important phrases written on the page
+        # not a blog? fall back to the most important phrases written on the page
         if len(items) < 3:
             scores = extract(BeautifulSoup(r.text, "html.parser"))
             ranked = sorted(scores.items(), key=lambda kv: kv[1] + 0.5 * len(kv[0].split()), reverse=True)
             items = [(k, url) for k, _ in ranked[:20]]
 
         items = items[:20]
-        with ThreadPoolExecutor(max_workers=10) as ex:
-            checks = list(ex.map(google_check, [k for k, _ in items]))
-        rows = [[k, link, c] for (k, link), c in zip(items, checks)]
-        rows.sort(key=lambda x: x[2].startswith("Suggest mein nahi"))   # Google-confirmed first
+        cand_lists = [([before_colon(t)] if before_colon(t) else candidates_for(t)) for t, _ in items]
+        flat = sorted({c for cl in cand_lists for c in cl})
+        with ThreadPoolExecutor(max_workers=16) as ex:
+            got = dict(zip(flat, ex.map(suggest_list, flat)))
+
+        rows, used = [], set()
+        for (title, href), cl in zip(items, cand_lists):
+            kw, level, check = pick_keyword(cl, [got.get(c, []) for c in cl])
+            if kw in used:
+                continue
+            used.add(kw)
+            rows.append((level, [kw, href, check]))
+        rows.sort(key=lambda x: -x[0])                 # Google-confirmed first
+        rows = [x[1] for x in rows]
         return jsonify(rows=rows)
     except Exception as e:
         return jsonify(error=str(e)[:150])

@@ -38,12 +38,12 @@ td:nth-child(n+2),th:nth-child(n+2){text-align:center}
 #st{margin-top:14px;color:#555;text-align:center}
 .scroll{overflow-x:auto}
 </style></head><body><div class="wrap">
-<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v5)</small></p>
+<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v6)</small></p>
 <div class="row"><input id="u" placeholder="https://example.com">
 <button id="b" onclick="go()">Keywords Nikalo</button></div>
 <div id="st"></div>
 <div class="scroll"><table id="t" style="display:none"><thead><tr>
-<th>Keyword</th><th>Type</th><th>Google Popularity (1-10)</th></tr></thead><tbody></tbody></table></div>
+<th>Keyword</th><th>Page Score</th><th>Google Popularity (1-10)</th></tr></thead><tbody></tbody></table></div>
 </div><script>
 document.getElementById('u').addEventListener('keydown',e=>{if(e.key==='Enter')go()});
 async function go(){
@@ -207,52 +207,37 @@ def api():
         ranked = sorted(scores.items(), key=lambda kv: kv[1] + 0.5 * len(kv[0].split()), reverse=True)
         cands = [k for k, _ in ranked
                  if not is_brand(k, label)
-                 and not (set(k.split()) & {"and", "or", "but"})][:60]
+                 and not (set(k.split()) & {"and", "or", "but"})][:80]
 
         prefixes = [" ".join(k.split()[:-1]) for k in cands]
         with ThreadPoolExecutor(max_workers=10) as ex:
-            sugg = list(ex.map(suggest_list, cands))
             psugg = list(ex.map(suggest_list, prefixes))
 
-        # keep a phrase only if Google shows it among the TOP suggestions of its first words
-        # (Google sorts suggestions by popularity) AND completes it into longer real searches
-        valid, weak = [], []
-        for k, lst, plst in zip(cands, sugg, psugg):
-            ext = [x for x in lst if x.startswith(k) and x != k and not is_brand(x, label)]
-            if len(ext) < 2:
-                continue
-            if k in plst:
-                valid.append((k, ext, lst, 10 - plst.index(k)))
-            else:
-                weak.append((k, ext, lst, 1))         # real search, but not a top suggestion
-        valid.sort(key=lambda t: -t[3])               # most popular first
-        if not valid:                                 # nothing passed the strict test: show the weaker ones
-            valid = weak
+        # keep only phrases written on the site AND listed in Google's top suggestions
+        # for their first words (Google orders suggestions by popularity)
+        valid = []
+        for k, plst in zip(cands, psugg):
+            if k in plst and plst.index(k) <= 7:
+                valid.append((k, scores[k], 10 - plst.index(k)))
+        valid.sort(key=lambda t: (-t[2], -t[1]))
 
-        # one entry per topic: skip a phrase that shares a main word with one already kept
-        kept, used = [], set()
-        for k, ext, lst, pop in valid:
+        # avoid repeating one topic: max 2 phrases per main word, no phrase inside another
+        kept, used = [], Counter()
+        for k, sc, pop in valid:
             cw = content_words(k)
-            if not cw or (cw & used):
+            if any(used[w] >= 2 for w in cw):
                 continue
-            used |= cw
-            kept.append((k, ext, lst, pop))
-            if len(kept) >= 18:
+            if any(k in q or q in k for q, _, _ in kept):
+                continue
+            for w in cw:
+                used[w] += 1
+            kept.append((k, sc, pop))
+            if len(kept) >= 35:
                 break
 
         if not kept:
-            return jsonify(error="Is site se koi asli keyword nahi mila. Site par text kam ho sakta hai.")
-
-        rows = [[k, "Page keyword", max(1, pop)] for k, _, _, pop in kept]
-        seen = {k for k, _, _, _ in kept}
-        for depth in range(2):                       # top 2 related searches per topic
-            for k, ext, lst, _ in kept:
-                if len(rows) >= 35:
-                    break
-                if depth < len(ext) and ext[depth] not in seen:
-                    seen.add(ext[depth])
-                    rows.append([ext[depth], "Google related", max(1, 10 - lst.index(ext[depth]))])
-        return jsonify(rows=rows[:35])
+            return jsonify(error="Is site par koi aisa keyword nahi mila jo Google ki popular searches mein ho. Site par text kam ho sakta hai.")
+        return jsonify(rows=[[k, sc, pop] for k, sc, pop in kept])
     except Exception as e:
         return jsonify(error=str(e)[:150])
 

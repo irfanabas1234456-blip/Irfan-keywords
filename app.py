@@ -38,7 +38,7 @@ td:nth-child(n+2),th:nth-child(n+2){text-align:center}
 #st{margin-top:14px;color:#555;text-align:center}
 .scroll{overflow-x:auto}
 </style></head><body><div class="wrap">
-<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v4)</small></p>
+<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v5)</small></p>
 <div class="row"><input id="u" placeholder="https://example.com">
 <button id="b" onclick="go()">Keywords Nikalo</button></div>
 <div id="st"></div>
@@ -209,39 +209,49 @@ def api():
                  if not is_brand(k, label)
                  and not (set(k.split()) & {"and", "or", "but"})][:60]
 
+        prefixes = [" ".join(k.split()[:-1]) for k in cands]
         with ThreadPoolExecutor(max_workers=10) as ex:
             sugg = list(ex.map(suggest_list, cands))
+            psugg = list(ex.map(suggest_list, prefixes))
 
-        # keep only phrases Google really completes (at least 2 longer real searches)
-        valid = []
-        for k, lst in zip(cands, sugg):
+        # keep a phrase only if Google shows it among the TOP suggestions of its first words
+        # (Google sorts suggestions by popularity) AND completes it into longer real searches
+        valid, weak = [], []
+        for k, lst, plst in zip(cands, sugg, psugg):
             ext = [x for x in lst if x.startswith(k) and x != k and not is_brand(x, label)]
-            if len(ext) >= 2:
-                valid.append((k, ext, len(lst)))
+            if len(ext) < 2:
+                continue
+            if k in plst:
+                valid.append((k, ext, lst, 10 - plst.index(k)))
+            else:
+                weak.append((k, ext, lst, 1))         # real search, but not a top suggestion
+        valid.sort(key=lambda t: -t[3])               # most popular first
+        if not valid:                                 # nothing passed the strict test: show the weaker ones
+            valid = weak
 
         # one entry per topic: skip a phrase that shares a main word with one already kept
         kept, used = [], set()
-        for k, ext, n in valid:
+        for k, ext, lst, pop in valid:
             cw = content_words(k)
             if not cw or (cw & used):
                 continue
             used |= cw
-            kept.append((k, ext, n))
+            kept.append((k, ext, lst, pop))
             if len(kept) >= 18:
                 break
 
         if not kept:
             return jsonify(error="Is site se koi asli keyword nahi mila. Site par text kam ho sakta hai.")
 
-        rows = [[k, "Page keyword", min(10, max(1, n))] for k, _, n in kept]
-        seen = {k for k, _, _ in kept}
-        for depth in range(3):                       # 1 related per topic first, then more if room
-            for k, ext, _ in kept:
+        rows = [[k, "Page keyword", max(1, pop)] for k, _, _, pop in kept]
+        seen = {k for k, _, _, _ in kept}
+        for depth in range(2):                       # top 2 related searches per topic
+            for k, ext, lst, _ in kept:
                 if len(rows) >= 35:
                     break
                 if depth < len(ext) and ext[depth] not in seen:
                     seen.add(ext[depth])
-                    rows.append([ext[depth], "Google related", max(1, 10 - depth * 2)])
+                    rows.append([ext[depth], "Google related", max(1, 10 - lst.index(ext[depth]))])
         return jsonify(rows=rows[:35])
     except Exception as e:
         return jsonify(error=str(e)[:150])

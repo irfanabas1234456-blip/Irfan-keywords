@@ -38,12 +38,12 @@ td:nth-child(n+2),th:nth-child(n+2){text-align:center}
 #st{margin-top:14px;color:#555;text-align:center}
 .scroll{overflow-x:auto}
 </style></head><body><div class="wrap">
-<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v6)</small></p>
+<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v7)</small></p>
 <div class="row"><input id="u" placeholder="https://example.com">
 <button id="b" onclick="go()">Keywords Nikalo</button></div>
 <div id="st"></div>
 <div class="scroll"><table id="t" style="display:none"><thead><tr>
-<th>Keyword</th><th>Page Score</th><th>Google Popularity (1-10)</th></tr></thead><tbody></tbody></table></div>
+<th>Keyword (article ka)</th><th>Article</th><th>Google Check</th></tr></thead><tbody></tbody></table></div>
 </div><script>
 document.getElementById('u').addEventListener('keydown',e=>{if(e.key==='Enter')go()});
 async function go(){
@@ -56,7 +56,7 @@ async function go(){
   if(d.error){st.textContent='Error: '+d.error;b.disabled=false;return}
   const tb=t.querySelector('tbody');tb.innerHTML='';
   d.rows.forEach(x=>{const tr=document.createElement('tr');
-   x.forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)});
+   x.forEach(v=>{const td=document.createElement('td');if(typeof v==='string'&&v.startsWith('http')){const a=document.createElement('a');a.href=v;a.target='_blank';a.textContent='Kholo';td.appendChild(a)}else{td.textContent=v}tr.appendChild(td)});tb.appendChild(tr)});
   t.style.display='table';st.textContent=d.rows.length+' keywords mile';
  }catch(e){st.textContent='Error aa gaya, dobara koshish karein'}
  b.disabled=false;
@@ -195,49 +195,84 @@ def content_words(phrase):
     return {w for w in phrase.split() if w not in STOP and w not in MOD}
 
 
+SKIP_PATHS = ("/category/", "/tag/", "/author/", "/page/", "/about", "/contact-us", "/privacy", "/terms", "/feed", "/wp-")
+
+
+def keyword_from_title(title):
+    part = re.split(r"\s*[:|\u2013\u2014]\s*|\s+-\s+", title.strip())[0]
+    return re.sub(r"\s+", " ", part).strip().lower()
+
+
+def find_articles(soup, host):
+    out = []
+    for h in soup.find_all(["h1", "h2", "h3"]):
+        a = h.find("a", href=True)
+        if not a:
+            continue
+        href = a["href"]
+        p = urlparse(href)
+        if p.hostname and p.hostname.replace("www.", "") != host.replace("www.", ""):
+            continue
+        if p.path in ("", "/") or any(x in p.path for x in SKIP_PATHS):
+            continue
+        title = a.get_text(" ").strip()
+        if len(title) >= 4:
+            out.append((title, href))
+    return out
+
+
+def google_check(kw):
+    lst = suggest_list(kw)
+    if kw in lst:
+        return "Haan (Google suggest #%d)" % (lst.index(kw) + 1)
+    if any(x.startswith(kw) for x in lst):
+        return "Haan (related searches hain)"
+    return "Suggest mein nahi"
+
+
 @app.route("/api")
 def api():
     try:
         url = safe_url(request.args.get("url", "").strip())
-        r = requests.get(url, timeout=12, headers={"User-Agent": "Mozilla/5.0"})
+        p = urlparse(url)
+        origin = "%s://%s" % (p.scheme, p.netloc)
+        hdr = {"User-Agent": "Mozilla/5.0"}
+        r = requests.get(url, timeout=12, headers=hdr)
         r.raise_for_status()
-        scores = extract(BeautifulSoup(r.text, "html.parser"))
-        label = brand_label(url)
+        soup = BeautifulSoup(r.text, "html.parser")
 
-        ranked = sorted(scores.items(), key=lambda kv: kv[1] + 0.5 * len(kv[0].split()), reverse=True)
-        cands = [k for k, _ in ranked
-                 if not is_brand(k, label)
-                 and not (set(k.split()) & {"and", "or", "but"})][:80]
-
-        prefixes = [" ".join(k.split()[:-1]) for k in cands]
-        with ThreadPoolExecutor(max_workers=10) as ex:
-            psugg = list(ex.map(suggest_list, prefixes))
-
-        # keep only phrases written on the site AND listed in Google's top suggestions
-        # for their first words (Google orders suggestions by popularity)
-        valid = []
-        for k, plst in zip(cands, psugg):
-            if k in plst and plst.index(k) <= 7:
-                valid.append((k, scores[k], 10 - plst.index(k)))
-        valid.sort(key=lambda t: (-t[2], -t[1]))
-
-        # avoid repeating one topic: max 2 phrases per main word, no phrase inside another
-        kept, used = [], Counter()
-        for k, sc, pop in valid:
-            cw = content_words(k)
-            if any(used[w] >= 2 for w in cw):
-                continue
-            if any(k in q or q in k for q, _, _ in kept):
-                continue
-            for w in cw:
-                used[w] += 1
-            kept.append((k, sc, pop))
-            if len(kept) >= 35:
+        # 1) article titles (blog posts) from the page and its next pages
+        arts = find_articles(soup, p.netloc)
+        for n in (2, 3, 4):
+            if len(arts) >= 25:
+                break
+            try:
+                rr = requests.get("%s/page/%d/" % (origin, n), timeout=8, headers=hdr)
+                if rr.status_code != 200:
+                    break
+                arts += find_articles(BeautifulSoup(rr.text, "html.parser"), p.netloc)
+            except Exception:
                 break
 
-        if not kept:
-            return jsonify(error="Is site par koi aisa keyword nahi mila jo Google ki popular searches mein ho. Site par text kam ho sakta hai.")
-        return jsonify(rows=[[k, sc, pop] for k, sc, pop in kept])
+        items, seen = [], set()
+        for title, href in arts:
+            kw = keyword_from_title(title)
+            if kw and kw not in seen:
+                seen.add(kw)
+                items.append((kw, href))
+
+        # 2) not a blog? fall back to the most important phrases written on the page
+        if len(items) < 3:
+            scores = extract(BeautifulSoup(r.text, "html.parser"))
+            ranked = sorted(scores.items(), key=lambda kv: kv[1] + 0.5 * len(kv[0].split()), reverse=True)
+            items = [(k, url) for k, _ in ranked[:20]]
+
+        items = items[:20]
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            checks = list(ex.map(google_check, [k for k, _ in items]))
+        rows = [[k, link, c] for (k, link), c in zip(items, checks)]
+        rows.sort(key=lambda x: x[2].startswith("Suggest mein nahi"))   # Google-confirmed first
+        return jsonify(rows=rows)
     except Exception as e:
         return jsonify(error=str(e)[:150])
 

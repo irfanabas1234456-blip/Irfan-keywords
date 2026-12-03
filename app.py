@@ -24,33 +24,47 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="theme-color" content="#0b0b0d">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet">
+<script>(function(){var t=null;try{t=localStorage.getItem('theme')}catch(e){}
+if(!t){t=(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'}
+document.documentElement.setAttribute('data-theme',t)})()</script>
+<meta name="color-scheme" content="light dark">
 <style>
+:root{--bg:#f4f6fb;--text:#222;--h1:#1d3557;--sub:#666;--card:#fff;--line:#eee;--inbg:#fff;--inb:#ccd;--th:#1d3557;--thc:#fff;--link:#0a58ca}
+html[data-theme=dark]{--bg:#0d0f14;--text:#e8e6df;--h1:#f0d98a;--sub:#9aa0aa;--card:#171a21;--line:#262a33;--inbg:#1b1f27;--inb:#3a4150;--th:#2a2312;--thc:#e6c25a;--link:#e6c25a}
+.top .tg{margin-left:auto;background:transparent;border:1px solid #c9a227;color:#e6c25a;padding:7px 14px;border-radius:20px;font-size:14px;font-weight:600}
+.top .tg:hover{background:rgba(201,162,39,.15)}
 .top{display:flex;align-items:center;gap:12px;padding:10px 18px;background:linear-gradient(180deg,#0b0b0d,#17130a);border-bottom:2px solid #c9a227}
 .top img{width:46px;height:46px;border-radius:12px;box-shadow:0 0 0 1px #c9a227,0 4px 14px rgba(201,162,39,.35)}
 .top span{font-family:'Cinzel','Playfair Display',Georgia,'Times New Roman',serif;font-size:26px;font-weight:700;letter-spacing:6px;
 background:linear-gradient(180deg,#fff1b8 0%,#e6c25a 45%,#a8801f 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
-body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#f4f6fb;color:#222}
+body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--text);transition:background .25s,color .25s}
 .wrap{max-width:760px;margin:0 auto;padding:24px 16px}
-h1{color:#1d3557;text-align:center;margin:10px 0 4px}
-p.s{text-align:center;color:#666;margin:0 0 20px}
+h1{color:var(--h1);text-align:center;margin:10px 0 4px}
+p.s{text-align:center;color:var(--sub);margin:0 0 20px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
-input{flex:1;min-width:200px;padding:12px;font-size:16px;border:1px solid #ccd;border-radius:8px}
+input{flex:1;min-width:200px;padding:12px;font-size:16px;border:1px solid var(--inb);border-radius:8px;background:var(--inbg);color:var(--text)}
 button{padding:12px 18px;font-size:16px;font-weight:bold;color:#fff;background:#e63946;border:0;border-radius:8px;cursor:pointer}
 button:disabled{opacity:.6}
-table{width:100%;border-collapse:collapse;margin-top:20px;background:#fff;border-radius:8px;overflow:hidden}
-th{background:#1d3557;color:#fff;text-align:left;padding:10px}
-td{padding:10px;border-top:1px solid #eee}
+table{width:100%;border-collapse:collapse;margin-top:20px;background:var(--card);border-radius:8px;overflow:hidden}
+th{background:var(--th);color:var(--thc);text-align:left;padding:10px}
+td{padding:10px;border-top:1px solid var(--line)}
+td a{color:var(--link);font-weight:600}
 td:nth-child(n+2),th:nth-child(n+2){text-align:center}
-#st{margin-top:14px;color:#555;text-align:center}
+#st{margin-top:14px;color:var(--sub);text-align:center}
 .scroll{overflow-x:auto}
-</style></head><body><header class="top"><img src="/icon-v2.png" alt="IR"><span>IRFAN</span></header><div class="wrap">
-<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v10)</small></p>
+</style></head><body><header class="top"><img src="/icon-v2.png" alt="IR"><span>IRFAN</span><button class="tg" id="tg" onclick="tgl()" type="button">Dark</button></header><div class="wrap">
+<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v11)</small></p>
 <div class="row"><input id="u" placeholder="https://example.com">
 <button id="b" onclick="go()">Keywords Nikalo</button></div>
 <div id="st"></div>
 <div class="scroll"><table id="t" style="display:none"><thead><tr>
 <th>Main Keyword</th><th>Article</th><th>Google Check</th></tr></thead><tbody></tbody></table></div>
 </div><script>
+function paint(){var d=document.documentElement.getAttribute('data-theme')==='dark';
+ document.getElementById('tg').textContent=d?'\\u2600 Light':'\\uD83C\\uDF19 Dark'}
+function tgl(){var n=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';
+ document.documentElement.setAttribute('data-theme',n);try{localStorage.setItem('theme',n)}catch(e){}paint()}
+paint();
 document.getElementById('u').addEventListener('keydown',e=>{if(e.key==='Enter')go()});
 async function go(){
  const u=document.getElementById('u').value.trim(),b=document.getElementById('b'),

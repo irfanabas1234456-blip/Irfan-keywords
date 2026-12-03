@@ -22,7 +22,13 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <link rel="apple-touch-icon" href="/icon-v2.png">
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0b0b0d">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet">
 <style>
+.top{display:flex;align-items:center;gap:12px;padding:10px 18px;background:linear-gradient(180deg,#0b0b0d,#17130a);border-bottom:2px solid #c9a227}
+.top img{width:46px;height:46px;border-radius:12px;box-shadow:0 0 0 1px #c9a227,0 4px 14px rgba(201,162,39,.35)}
+.top span{font-family:'Cinzel','Playfair Display',Georgia,'Times New Roman',serif;font-size:26px;font-weight:700;letter-spacing:6px;
+background:linear-gradient(180deg,#fff1b8 0%,#e6c25a 45%,#a8801f 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
 body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#f4f6fb;color:#222}
 .wrap{max-width:760px;margin:0 auto;padding:24px 16px}
 h1{color:#1d3557;text-align:center;margin:10px 0 4px}
@@ -37,8 +43,8 @@ td{padding:10px;border-top:1px solid #eee}
 td:nth-child(n+2),th:nth-child(n+2){text-align:center}
 #st{margin-top:14px;color:#555;text-align:center}
 .scroll{overflow-x:auto}
-</style></head><body><div class="wrap">
-<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v9)</small></p>
+</style></head><body><header class="top"><img src="/icon-v2.png" alt="IR"><span>IRFAN</span></header><div class="wrap">
+<h1>{{n}}</h1><p class="s">Website ka URL dalein aur top keywords nikalein <small style="opacity:.5">(v10)</small></p>
 <div class="row"><input id="u" placeholder="https://example.com">
 <button id="b" onclick="go()">Keywords Nikalo</button></div>
 <div id="st"></div>
